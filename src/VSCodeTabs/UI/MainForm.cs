@@ -31,14 +31,15 @@ public sealed class MainForm : Form
     private bool _shuttingDown;
     private bool _initialCaptureDone;
     private bool _elevationWarningShown;
+    private FormWindowState _lastWindowState = FormWindowState.Normal;
 
     public MainForm()
     {
         _settings = AppSettings.Load();
         _scanner = new WindowScanner(_settings);
-        _mode = string.Equals(_settings.DockMode, "child", StringComparison.OrdinalIgnoreCase)
-            ? DockMode.Child
-            : DockMode.Owned;
+        _mode = string.Equals(_settings.DockMode, "owned", StringComparison.OrdinalIgnoreCase)
+            ? DockMode.Owned
+            : DockMode.Child;
 
         Text = "VSCode Tabs";
         FormBorderStyle = FormBorderStyle.None;
@@ -136,6 +137,28 @@ public sealed class MainForm : Form
     {
         base.OnResize(e);
         LayoutChildren();
+
+        if (_lastWindowState == WindowState) return;
+
+        var previous = _lastWindowState;
+        _lastWindowState = WindowState;
+
+        // Windows reaffiche toutes les fenetres possedees quand leur proprietaire sort
+        // de la barre des taches. Il faut remasquer les onglets inactifs.
+        if (previous == FormWindowState.Minimized) ReapplyVisibility();
+    }
+
+    /// <summary>Seul l'onglet actif doit etre visible.</summary>
+    private void ReapplyVisibility()
+    {
+        if (_shuttingDown || WindowState == FormWindowState.Minimized) return;
+
+        var bounds = ContentScreenBounds;
+        foreach (var window in _windows)
+        {
+            if (ReferenceEquals(window, _active)) WindowDock.Show(window, bounds);
+            else WindowDock.Hide(window);
+        }
     }
 
     protected override void OnLocationChanged(EventArgs e)

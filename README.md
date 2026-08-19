@@ -70,16 +70,19 @@ dotnet run --project tests\DockSmokeTest\DockSmokeTest.csproj -c Release
 
 ## Modes d'amarrage
 
-| Mode | Ce qu'il fait | Pour qui |
+| Mode | Ce qu'il fait | Compromis |
 | --- | --- | --- |
-| `owned` (défaut) | La fenêtre reste top-level, l'hôte en devient le propriétaire. Elle flotte toujours au-dessus de lui, sort de la barre des tâches, et sa position est pilotée par l'hôte. | VSCode et toute application Chromium |
-| `child` | La fenêtre devient un vrai enfant du conteneur (`SetParent`). Suivi au pixel pendant les déplacements et clipping automatique. | Applications Win32 classiques |
+| `child` (défaut) | La fenêtre devient un vrai enfant du conteneur (`SetParent`). | Suivi au pixel, clipping automatique, aucun coin arrondi ni ombre parasite. |
+| `owned` | La fenêtre reste top-level, l'hôte en devient le propriétaire. | Aucun style modifié, mais elle garde ses coins arrondis et son ombre de fenêtre indépendante, et elle est repositionnée après coup à chaque déplacement de l'hôte. |
 
-Le mode `owned` est le défaut pour une raison précise. Chromium construit ses fenêtres sans
-cadre en **gardant** `WS_CAPTION` et `WS_THICKFRAME`, puis en annulant le cadre dans
-`WM_NCCALCSIZE`. Lui retirer ces styles pour en faire une fenêtre enfant casse son modèle de
-cadre et sa composition DirectComposition: les menus File/Edit et les overlays se retrouvent
-rendus derrière le contenu de l'éditeur. Le mode `owned` ne touche à aucun style de cadre.
+Un détail compte énormément en mode `child`. Chromium construit ses fenêtres sans cadre en
+**gardant** `WS_CAPTION` et `WS_THICKFRAME`, puis en annulant le cadre dans `WM_NCCALCSIZE`.
+Lui retirer ces styles casse son calcul de zone cliente et sa composition: les menus File/Edit
+et les overlays se retrouvent rendus derrière le contenu de l'éditeur.
+
+L'application ne retire donc que `WS_POPUP`, seul style réellement incompatible avec
+`WS_CHILD`, et laisse tout le reste intact. Rien n'est dessiné pour autant, Chromium neutralise
+déjà sa zone non cliente.
 
 ## Configuration
 
@@ -88,7 +91,7 @@ automatiquement pour mémoriser la géométrie de la fenêtre et les couleurs d'
 
 | Clé | Défaut | Rôle |
 | --- | --- | --- |
-| `DockMode` | `owned` | Mode d'amarrage, voir ci-dessus |
+| `DockMode` | `child` | Mode d'amarrage, voir ci-dessus |
 | `ProcessNames` | `Code`, `Code - Insiders`, `VSCodium`, `Cursor`, `Windsurf`, `Trae` | Processus capturés |
 | `WindowClassPrefixes` | `Chrome_WidgetWin` | Classes de fenêtre acceptées |
 | `TitleSuffixes` | `Visual Studio Code`, ... | Suffixes retirés du titre pour nommer l'onglet |
@@ -117,8 +120,8 @@ Exemple pour n'attraper que Cursor:
 
 - **Windows uniquement.** Sur macOS, `"window.nativeTabs": true` dans VSCode fait déjà le travail nativement.
 - **Niveau de privilèges.** Si VSCode tourne en administrateur et pas VSCode Tabs, la capture échoue (l'application le signale). Lance les deux au même niveau.
-- **Ne jamais tuer le processus de force.** La fermeture normale détache tout, et des garde-fous rattrapent les crashs et les exceptions non gérées. Un `Stop-Process -Force` en mode `child` fermerait les VSCode capturées.
-- **Déplacement de la fenêtre hôte.** En mode `owned`, la fenêtre amarrée est repositionnée à chaque déplacement de l'hôte. Le suivi est bon mais pas au pixel près pendant un glissement rapide.
+- **Ne jamais tuer le processus de force.** La fermeture normale détache tout, et des garde-fous rattrapent les crashs et les exceptions non gérées. Un `Stop-Process -Force` en mode `child` fermerait les VSCode capturées. Pour arrêter l'application depuis un script, envoie-lui `WM_CLOSE`.
+- **Déplacement de la fenêtre hôte.** En mode `owned` uniquement, la fenêtre amarrée est repositionnée après coup. Le suivi est bon mais pas au pixel près pendant un glissement rapide.
 - **Ambiguïté des noms de projet.** Claude Code remplace espaces et séparateurs de chemin par le même tiret. Un projet nommé `poker` peut donc correspondre au slug de `runout poker`. En cas de conflit, l'onglet au nom le plus long gagne.
 - **Multi-écran.** Une fenêtre amarrée suit l'hôte. Pour poser un projet sur un autre écran, détache-le en fenêtre séparée par clic droit.
 

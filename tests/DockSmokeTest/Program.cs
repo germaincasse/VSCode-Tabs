@@ -79,11 +79,11 @@ internal static class Program
             {
                 target = StartTarget();
 
-                // Le mode par defaut, celui utilise pour VSCode.
-                RunDockScenario(settings, host, target, DockMode.Owned);
-
-                // Le mode historique, conserve pour les applications Win32 classiques.
+                // Le mode par defaut.
                 RunDockScenario(settings, host, target, DockMode.Child);
+
+                // Le mode alternatif, qui ne touche a aucun style.
+                RunDockScenario(settings, host, target, DockMode.Owned);
             }
             catch (Exception ex)
             {
@@ -183,8 +183,15 @@ internal static class Program
                 $"{tag} la fenetre est bien enfant de l'hote");
             Assert((styleAfter & Win32.WS_CHILD) != 0, $"{tag} WS_CHILD est pose");
             Assert((styleAfter & Win32.WS_POPUP) == 0, $"{tag} WS_POPUP est retire");
-            Assert((styleAfter & Win32.WS_CAPTION) == 0, $"{tag} la barre de titre native est retiree");
-            Assert((styleAfter & Win32.WS_THICKFRAME) == 0, $"{tag} le cadre redimensionnable est retire");
+
+            // Chromium a besoin de ces styles pour son calcul de zone cliente: les retirer
+            // renvoyait les menus File/Edit derriere le contenu de l'editeur.
+            Assert((styleAfter & Win32.WS_CAPTION) == (styleBefore & Win32.WS_CAPTION),
+                $"{tag} WS_CAPTION est preserve");
+            Assert((styleAfter & Win32.WS_THICKFRAME) == (styleBefore & Win32.WS_THICKFRAME),
+                $"{tag} WS_THICKFRAME est preserve");
+            Assert(Win32.GetStyle(window.Handle, Win32.GWL_EXSTYLE) == exStyleBefore,
+                $"{tag} aucun style etendu n'est touche");
         }
 
         // ---- Controle de la geometrie, exprimee en coordonnees ecran ----

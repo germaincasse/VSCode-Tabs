@@ -46,12 +46,12 @@ public sealed class AppSettings
     public bool AutoCapture { get; set; } = true;
 
     /// <summary>
-    /// "owned" (defaut) garde les fenetres top-level et les rend simplement solidaires de
-    /// l'hote: obligatoire pour les applications Chromium, dont VSCode.
-    /// "child" les reparente vraiment (SetParent): suivi plus fluide mais casse les menus
-    /// de VSCode. A reserver aux applications Win32 classiques.
+    /// "child" (defaut) reparente vraiment les fenetres (SetParent): suivi au pixel,
+    /// clipping automatique, rendu propre.
+    /// "owned" les laisse top-level et se contente d'en faire des fenetres possedees par
+    /// l'hote: aucun style touche, mais coins arrondis, ombre, et repositionnement differe.
     /// </summary>
-    public string DockMode { get; set; } = "owned";
+    public string DockMode { get; set; } = "child";
 
     /// <summary>Pastilles d'activite Claude Code sur les onglets.</summary>
     public bool ClaudeIndicators { get; set; } = true;

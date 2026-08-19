@@ -5,23 +5,21 @@ namespace VSCodeTabs.Core;
 public enum DockMode
 {
     /// <summary>
-    /// La fenetre reste top-level mais devient une fenetre "possedee" par l'hote:
-    /// elle flotte toujours au-dessus de lui, sans bouton dans la barre des taches.
-    ///
-    /// C'est le mode par defaut car Chromium (donc Electron, donc VSCode) construit ses
-    /// fenetres sans cadre en gardant WS_CAPTION et WS_THICKFRAME puis en annulant le cadre
-    /// dans WM_NCCALCSIZE. Lui retirer ces styles ou en faire une fenetre enfant casse son
-    /// modele de cadre et sa composition DirectComposition: les menus et overlays finissent
-    /// derriere le contenu.
-    /// </summary>
-    Owned,
-
-    /// <summary>
-    /// La fenetre devient un vrai enfant du conteneur (SetParent). Suivi parfait au pixel
-    /// pendant les deplacements et clipping automatique, mais casse le rendu des menus
-    /// des applications Chromium. Conserve pour les applications Win32 classiques.
+    /// La fenetre devient un vrai enfant du conteneur (SetParent). Suivi au pixel pendant
+    /// les deplacements, clipping automatique, aucun coin arrondi ni ombre parasite.
+    /// C'est le mode par defaut.
     /// </summary>
     Child,
+
+    /// <summary>
+    /// La fenetre reste top-level mais devient une fenetre "possedee" par l'hote: elle
+    /// flotte toujours au-dessus de lui, sans bouton dans la barre des taches.
+    ///
+    /// Aucun style n'est modifie, ce qui est le plus sur pour une application Chromium,
+    /// mais la fenetre garde sa nature de fenetre independante: elle est repositionnee
+    /// apres coup a chaque deplacement de l'hote au lieu de le suivre nativement.
+    /// </summary>
+    Owned,
 }
 
 /// <summary>
@@ -30,15 +28,6 @@ public enum DockMode
 /// </summary>
 public static class WindowDock
 {
-    // Styles retires uniquement en mode Child, ou la fenetre ne peut plus avoir de cadre.
-    private const long ChildFrameStyles =
-        Win32.WS_POPUP | Win32.WS_CAPTION | Win32.WS_THICKFRAME | Win32.WS_BORDER |
-        Win32.WS_DLGFRAME | Win32.WS_MINIMIZEBOX | Win32.WS_MAXIMIZEBOX | Win32.WS_SYSMENU;
-
-    private const long ChildFrameExStyles =
-        Win32.WS_EX_APPWINDOW | Win32.WS_EX_WINDOWEDGE | Win32.WS_EX_CLIENTEDGE |
-        Win32.WS_EX_DLGMODALFRAME | Win32.WS_EX_STATICEDGE;
-
     /// <summary>
     /// Amarre la fenetre a l'hote. Sauvegarde tout ce qu'il faut pour la rendre intacte.
     /// </summary>
@@ -98,14 +87,21 @@ public static class WindowDock
 
     private static bool AttachAsChild(TrackedWindow window, IntPtr host)
     {
+        // WS_POPUP est le seul style qu'on est OBLIGE de retirer: il est mutuellement
+        // exclusif avec WS_CHILD.
+        //
+        // On garde volontairement WS_CAPTION, WS_THICKFRAME et WS_SYSMENU. Chromium
+        // construit ses fenetres sans cadre en conservant ces styles puis en annulant le
+        // cadre dans WM_NCCALCSIZE. Les lui retirer casse son calcul de zone cliente et
+        // sa composition: les menus File/Edit finissent rendus derriere le contenu.
+        // Rien n'est dessine pour autant, Chromium neutralise deja la zone non cliente.
         long style = window.OriginalStyle;
-        style &= ~ChildFrameStyles; // WS_POPUP et WS_CHILD sont mutuellement exclusifs
+        style &= ~Win32.WS_POPUP;
         style |= Win32.WS_CHILD | Win32.WS_CLIPSIBLINGS | Win32.WS_CLIPCHILDREN;
         Win32.SetStyle(window.Handle, Win32.GWL_STYLE, style);
 
-        long exStyle = window.OriginalExStyle & ~ChildFrameExStyles;
-        Win32.SetStyle(window.Handle, Win32.GWL_EXSTYLE, exStyle);
-
+        // Les styles etendus sont laisses intacts: une fenetre enfant n'a de toute facon
+        // ni bouton dans la barre des taches ni entree Alt+Tab.
         Win32.SetParent(window.Handle, host);
 
         if (Win32.GetParent(window.Handle) != host) return false;
