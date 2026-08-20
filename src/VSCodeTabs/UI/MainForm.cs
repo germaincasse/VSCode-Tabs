@@ -42,6 +42,7 @@ public sealed class MainForm : Form
             : DockMode.Child;
 
         Text = "VSCode Tabs";
+        Icon = LoadAppIcon();
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
         BackColor = Theme.Content;
@@ -85,6 +86,35 @@ public sealed class MainForm : Form
 
         _claudeTimer = new System.Windows.Forms.Timer { Interval = 300 };
         _claudeTimer.Tick += (_, _) => UpdateClaudeStates();
+    }
+
+    /// <summary>
+    /// Icone de la fenetre, donc de la barre des taches et d'Alt+Tab. Sans elle, WinForms
+    /// pose son icone par defaut et la fenetre parait sans identite.
+    /// </summary>
+    private static Icon? LoadAppIcon()
+    {
+        try
+        {
+            using var stream = typeof(MainForm).Assembly
+                .GetManifestResourceStream("VSCodeTabs.app.ico");
+
+            if (stream is not null) return new Icon(stream);
+        }
+        catch
+        {
+            // Ressource absente ou illisible: on tente l'icone de l'executable.
+        }
+
+        try
+        {
+            string? path = Environment.ProcessPath;
+            return path is null ? null : Icon.ExtractAssociatedIcon(path);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     // ---------------- Geometrie ----------------

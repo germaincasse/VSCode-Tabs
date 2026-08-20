@@ -10,6 +10,7 @@
     <AssemblyName>VSCodeTabs</AssemblyName>
     <RootNamespace>VSCodeTabs</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
@@ -19,5 +20,11 @@
          tout code manage, sinon les coordonnees cross-process sont fausses. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- ApplicationIcon habille l'executable, l'embarquer permet en plus de la poser
+         sur la fenetre, donc dans la barre des taches et Alt+Tab. -->
+    <EmbeddedResource Include="app.ico" LogicalName="VSCodeTabs.app.ico" />
+  </ItemGroup>
 
 </Project>

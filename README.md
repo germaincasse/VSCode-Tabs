@@ -31,6 +31,9 @@ Requires the .NET 9 SDK or newer.
 .\run.ps1 -Publish     # standalone executable in dist\
 ```
 
+The application icon is generated, not hand-drawn. Edit and rerun `tools\make-icon.ps1` to
+rebuild `src\VSCodeTabs\app.ico`.
+
 Integration tests run against windows they create themselves, yours are never touched:
 
 ```powershell
