@@ -19,33 +19,49 @@ public enum ClaudeState
 /// Deduit l'activite de Claude Code par projet en surveillant les transcripts de session.
 ///
 /// Aucune configuration requise: Claude Code append une ligne JSON a
-/// ~/.claude/projects/&lt;slug&gt;/&lt;session&gt;.jsonl a chaque etape (reflexion, appel d'outil,
-/// resultat d'outil, reponse). On regarde donc deux choses:
-///   - la fraicheur des ecritures, qui dit si quelque chose se passe maintenant,
-///   - la queue du fichier, qui dit si le tour est termine (dernier message assistant
-///     purement textuel) ou en cours (thinking, tool_use, tool_result).
+/// ~/.claude/projects/&lt;slug&gt;/&lt;session&gt;.jsonl a chaque etape.
+///
+/// L'etat est decide par le CONTENU de la fin du transcript, jamais par la fraicheur des
+/// ecritures. Une longue reflexion ou un outil qui tourne une minute n'ecrit rien pendant
+/// ce temps: se fier au delai ferait passer l'onglet en "termine" alors que Claude travaille
+/// toujours. La fraicheur ne sert qu'a savoir quand relire le fichier.
+///
+/// Un projet ne peut basculer en Done que s'il a d'abord ete vu en Busy. Sans cette regle,
+/// ouvrir un projet dont la derniere session s'etait terminee normalement declencherait une
+/// notification immediate.
 /// </summary>
 public sealed class ClaudeActivityMonitor : IDisposable
 {
     private sealed class ProjectActivity
     {
-        public DateTime LastWriteUtc;
         public string LastFile = string.Empty;
-        public bool SawActivity;
-        public bool Working = true;
-        public DateTime LastTailReadUtc;
+        public DateTime LastWriteUtc;
+        public DateTime LastReadUtc;
+
+        /// <summary>Une ecriture a ete observee depuis la derniere lecture de la queue.</summary>
+        public bool Dirty;
+
+        /// <summary>Derniere lecture de la queue: le tour est-il en cours ?</summary>
+        public bool Working;
+
+        /// <summary>Ce projet a-t-il ete vu en train de travailler ? Conditionne la notification.</summary>
+        public bool WasBusy;
     }
 
     private const int TailBytes = 256 * 1024;
     private const int TailLines = 60;
+    private static readonly TimeSpan ReadThrottle = TimeSpan.FromMilliseconds(300);
 
     private readonly string _root;
     private readonly FileSystemWatcher? _watcher;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, ProjectActivity> _projects = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Delai sans ecriture au-dela duquel on considere que plus rien ne tourne.</summary>
-    public TimeSpan BusyWindow { get; set; } = TimeSpan.FromSeconds(5);
+    /// <summary>
+    /// Au-dela de ce silence, un tour reste bloque en cours est considere comme abandonne.
+    /// Filet de securite pour ne pas laisser une pastille bleue tourner indefiniment.
+    /// </summary>
+    public TimeSpan StaleWindow { get; set; } = TimeSpan.FromMinutes(10);
 
     /// <summary>Faux si le dossier de sessions Claude Code n'existe pas sur cette machine.</summary>
     public bool Available => _watcher is not null;
@@ -95,8 +111,7 @@ public sealed class ClaudeActivityMonitor : IDisposable
 
             project.LastWriteUtc = DateTime.UtcNow;
             project.LastFile = fullPath;
-            project.SawActivity = true;
-            project.Working = true; // la lecture de queue affinera au prochain snapshot
+            project.Dirty = true;
         }
     }
 
@@ -117,7 +132,7 @@ public sealed class ClaudeActivityMonitor : IDisposable
     }
 
     /// <summary>
-    /// Etat courant de chaque projet ayant montre de l'activite depuis le demarrage.
+    /// Etat courant de chaque projet observe depuis le demarrage.
     /// A appeler regulierement depuis le thread UI.
     /// </summary>
     public Dictionary<string, ClaudeState> Snapshot()
@@ -130,67 +145,79 @@ public sealed class ClaudeActivityMonitor : IDisposable
 
         foreach (var (slug, project) in items)
         {
-            bool sawActivity;
-            bool working;
-            DateTime lastWrite;
             string file;
+            bool needsRead;
 
             lock (_gate)
             {
-                sawActivity = project.SawActivity;
-                working = project.Working;
-                lastWrite = project.LastWriteUtc;
                 file = project.LastFile;
+                needsRead = project.Dirty && file.Length > 0 && now - project.LastReadUtc > ReadThrottle;
             }
 
-            if (!sawActivity)
+            if (needsRead)
             {
-                result[slug] = ClaudeState.None;
-                continue;
-            }
-
-            bool recent = now - lastWrite < BusyWindow;
-
-            // On ne relit la queue que tant qu'il se passe quelque chose, et au plus deux fois
-            // par seconde: les transcripts peuvent peser des centaines de megaoctets.
-            bool shouldRead = (recent || working)
-                              && now - project.LastTailReadUtc > TimeSpan.FromMilliseconds(500)
-                              && file.Length > 0;
-
-            if (shouldRead)
-            {
-                bool tailWorking = TailSaysWorking(file);
+                bool working = TailSaysWorking(file);
                 lock (_gate)
                 {
-                    project.Working = tailWorking;
-                    project.LastTailReadUtc = now;
+                    project.Working = working;
+                    project.Dirty = false;
+                    project.LastReadUtc = now;
+                    if (working) project.WasBusy = true;
                 }
-                working = tailWorking;
             }
 
-            result[slug] = working && recent ? ClaudeState.Busy : ClaudeState.Done;
+            lock (_gate)
+            {
+                bool stale = now - project.LastWriteUtc > StaleWindow;
+
+                result[slug] = project.Working && !stale
+                    ? ClaudeState.Busy
+                    : project.WasBusy ? ClaudeState.Done : ClaudeState.None;
+            }
         }
 
         return result;
     }
 
     /// <summary>
-    /// Marque le projet comme vu: il repasse a None jusqu'a la prochaine activite.
+    /// Marque le projet comme vu: il repasse a None jusqu'a la prochaine activite reelle.
     /// </summary>
     public void Acknowledge(string slug)
     {
         lock (_gate)
         {
             if (!_projects.TryGetValue(slug, out var project)) return;
-            project.SawActivity = false;
-            project.Working = false;
+            project.WasBusy = false;
         }
     }
 
     /// <summary>
-    /// Lit la fin du transcript et decide si le tour est encore en cours.
-    /// En cas de doute on repond "en cours": mieux vaut une pastille bleue de trop
-    /// qu'une notification orange qui ment.
+    /// Valeurs de stop_reason qui signifient que le modele a rendu la main pour de bon.
+    /// Tout le reste (tool_use, pause_turn, absent) veut dire que le tour continue.
+    /// </summary>
+    private static readonly HashSet<string> TurnEndingReasons = new(StringComparer.Ordinal)
+    {
+        "end_turn",
+        "stop_sequence",
+        "max_tokens",
+        "refusal",
+    };
+
+    /// <summary>
+    /// Lit la fin du transcript et decide si le tour est encore en cours. On remonte les
+    /// lignes a l'envers et on s'arrete a la premiere entree significative:
+    ///
+    ///   - "user"      : une demande ou un resultat d'outil, donc le tour continue
+    ///   - "assistant" : c'est stop_reason qui tranche
+    ///
+    /// Le contenu des blocs ne suffit pas. Claude ecrit du texte AVANT d'appeler un outil,
+    /// et chaque bloc part dans sa propre ligne: une entree "text" au milieu d'un tour est
+    /// parfaitement normale. Elle porte alors stop_reason=tool_use, la seule difference
+    /// avec la reponse finale qui porte end_turn.
+    ///
+    /// Tout le reste (attachment, ai-title, mode, queue-operation...) est ignore.
+    /// En cas de doute on repond "en cours": mieux vaut une pastille bleue de trop qu'une
+    /// notification orange qui ment.
     /// </summary>
     private static bool TailSaysWorking(string path)
     {
@@ -212,29 +239,17 @@ public sealed class ClaudeActivityMonitor : IDisposable
                 if (!root.TryGetProperty("type", out var typeProperty)) continue;
                 string type = typeProperty.GetString() ?? string.Empty;
 
-                // Un resultat d'outil signifie que le tour se poursuit.
                 if (type == "user") return true;
-
-                // Tout le reste (file-history-snapshot, ai-title, mode, attachment...) n'informe pas.
                 if (type != "assistant") continue;
 
                 if (!root.TryGetProperty("message", out var message) ||
-                    !message.TryGetProperty("content", out var content) ||
-                    content.ValueKind != JsonValueKind.Array)
+                    !message.TryGetProperty("stop_reason", out var stopReason) ||
+                    stopReason.ValueKind != JsonValueKind.String)
                 {
-                    return true;
+                    return true; // reponse encore en cours de streaming
                 }
 
-                bool hasText = false;
-                foreach (var block in content.EnumerateArray())
-                {
-                    string blockType = block.TryGetProperty("type", out var b) ? b.GetString() ?? string.Empty : string.Empty;
-                    if (blockType == "tool_use") return true;   // un outil part, ca continue
-                    if (blockType == "text") hasText = true;
-                }
-
-                // Un bloc "thinking" seul veut dire que la reponse n'est pas encore ecrite.
-                return !hasText;
+                return !TurnEndingReasons.Contains(stopReason.GetString() ?? string.Empty);
             }
         }
         catch

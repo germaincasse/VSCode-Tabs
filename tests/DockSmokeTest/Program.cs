@@ -64,6 +64,7 @@ internal static class Program
 
         CheckLabelParsing(settings);
         CheckSlugMatching();
+        CheckClaudeStateMachine();
 
         Process? target = null;
         var host = new Form
@@ -184,14 +185,12 @@ internal static class Program
             Assert((styleAfter & Win32.WS_CHILD) != 0, $"{tag} WS_CHILD est pose");
             Assert((styleAfter & Win32.WS_POPUP) == 0, $"{tag} WS_POPUP est retire");
 
-            // Chromium a besoin de ces styles pour son calcul de zone cliente: les retirer
-            // renvoyait les menus File/Edit derriere le contenu de l'editeur.
-            Assert((styleAfter & Win32.WS_CAPTION) == (styleBefore & Win32.WS_CAPTION),
-                $"{tag} WS_CAPTION est preserve");
-            Assert((styleAfter & Win32.WS_THICKFRAME) == (styleBefore & Win32.WS_THICKFRAME),
-                $"{tag} WS_THICKFRAME est preserve");
-            Assert(Win32.GetStyle(window.Handle, Win32.GWL_EXSTYLE) == exStyleBefore,
-                $"{tag} aucun style etendu n'est touche");
+            // Aucune barre de titre ni poignee de redimensionnement ne doit apparaitre
+            // a l'interieur du conteneur.
+            Assert((styleAfter & Win32.WS_CAPTION) == 0, $"{tag} la barre de titre est retiree");
+            Assert((styleAfter & Win32.WS_THICKFRAME) == 0,
+                $"{tag} les poignees de redimensionnement sont retirees");
+            Assert((styleAfter & Win32.WS_BORDER) == 0, $"{tag} la bordure est retiree");
         }
 
         // ---- Controle de la geometrie, exprimee en coordonnees ecran ----
@@ -284,6 +283,128 @@ internal static class Program
         Assert(ProjectSlug.Matches("c--Users-germa-Downloads-runout-poker", ProjectSlug.Encode("poker")),
             "l'ambiguite des tirets est connue et documentee");
     }
+
+    /// <summary>
+    /// Machine a etats des pastilles Claude Code, sur un faux dossier de sessions.
+    /// Couvre les deux pieges: notifier un projet qu'on vient d'ouvrir, et conclure
+    /// qu'un tour est fini parce que plus rien ne s'ecrit pendant quelques secondes.
+    /// </summary>
+    private static void CheckClaudeStateMachine()
+    {
+        const string slug = "c--faux-projets-mon-projet";
+        string root = Path.Combine(Path.GetTempPath(), "VSCodeTabsTest-" + Guid.NewGuid().ToString("N"));
+        string file = Path.Combine(root, slug, "session.jsonl");
+
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+
+        // Session precedente, terminee normalement.
+        File.WriteAllText(file, AssistantFinalAnswer() + "\n");
+
+        using var monitor = new ClaudeActivityMonitor(root);
+        Assert(monitor.Available, "[claude] le moniteur demarre sur la racine de test");
+
+        // Ouverture du projet: VSCode et l'extension touchent le transcript sans que
+        // Claude ne travaille. Aucune pastille ne doit apparaitre.
+        Append(monitor, file, Metadata("ai-title"));
+        Assert(StateOf(monitor, slug) == ClaudeState.None,
+            "[claude] un projet qu'on vient d'ouvrir ne notifie pas");
+
+        // Claude lance un outil.
+        Append(monitor, file, AssistantToolUse());
+        Assert(StateOf(monitor, slug) == ClaudeState.Busy,
+            "[claude] un appel d'outil passe l'onglet en actif");
+
+        // Outil long ou longue reflexion: plus rien ne s'ecrit pendant plusieurs secondes.
+        Pump(2500);
+        Assert(StateOf(monitor, slug) == ClaudeState.Busy,
+            "[claude] un silence prolonge ne conclut pas que le tour est fini");
+
+        // Resultat d'outil puis reflexion: toujours en cours.
+        Append(monitor, file, UserToolResult());
+        Assert(StateOf(monitor, slug) == ClaudeState.Busy,
+            "[claude] un resultat d'outil garde l'onglet en actif");
+
+        Append(monitor, file, AssistantThinking());
+        Assert(StateOf(monitor, slug) == ClaudeState.Busy,
+            "[claude] un bloc thinking seul garde l'onglet en actif");
+
+        // Le piege signale a l'usage: Claude ecrit une phrase avant d'appeler un outil.
+        // Cette entree porte un bloc "text" mais stop_reason=tool_use, le tour continue.
+        Append(monitor, file, AssistantInterimText());
+        Assert(StateOf(monitor, slug) == ClaudeState.Busy,
+            "[claude] un texte intermediaire avant un outil ne termine pas le tour");
+
+        Append(monitor, file, AssistantToolUse());
+        Append(monitor, file, UserToolResult());
+        Assert(StateOf(monitor, slug) == ClaudeState.Busy,
+            "[claude] la pastille ne clignote pas pendant un enchainement d'outils");
+
+        // Reponse en cours de streaming: stop_reason pas encore connu.
+        Append(monitor, file, AssistantStreaming());
+        Assert(StateOf(monitor, slug) == ClaudeState.Busy,
+            "[claude] une reponse en cours de streaming reste active");
+
+        // Reponse finale: le tour est fini.
+        Append(monitor, file, AssistantFinalAnswer());
+        Assert(StateOf(monitor, slug) == ClaudeState.Done,
+            "[claude] la reponse finale declenche la notification");
+
+        monitor.Acknowledge(slug);
+        Assert(StateOf(monitor, slug) == ClaudeState.None,
+            "[claude] consulter l'onglet efface la notification");
+
+        // Une notification effacee ne revient pas toute seule.
+        Append(monitor, file, Metadata("file-history-snapshot"));
+        Assert(StateOf(monitor, slug) == ClaudeState.None,
+            "[claude] une ecriture technique ne fait pas revenir la notification");
+
+        try { Directory.Delete(root, true); } catch { }
+    }
+
+    private static ClaudeState StateOf(ClaudeActivityMonitor monitor, string slug) =>
+        monitor.Snapshot().TryGetValue(slug, out var state) ? state : ClaudeState.None;
+
+    /// <summary>
+    /// Ecrit une entree puis attend que le moniteur l'ait vraiment prise en compte.
+    /// Sans cette attente, une assertion du type "l'etat reste Busy" passerait parce que
+    /// la lecture n'a pas encore eu lieu, pas parce que la regle est bonne.
+    /// </summary>
+    private static void Append(ClaudeActivityMonitor monitor, string file, string line)
+    {
+        File.AppendAllText(file, line + "\n");
+
+        // Latence du FileSystemWatcher, puis anti-rebond de lecture du moniteur.
+        var deadline = DateTime.UtcNow.AddMilliseconds(1000);
+        while (DateTime.UtcNow < deadline)
+        {
+            Pump(120);
+            monitor.Snapshot();
+        }
+    }
+
+    private static string Metadata(string type) => $"{{\"type\":\"{type}\"}}";
+
+    /// <summary>Une entree assistant telle que Claude Code les ecrit: un bloc, un stop_reason.</summary>
+    private static string Assistant(string blockType, string stopReason) =>
+        "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"stop_reason\":" +
+        $"\"{stopReason}\",\"content\":[{{\"type\":\"{blockType}\"}}]}}}}";
+
+    private static string AssistantFinalAnswer() => Assistant("text", "end_turn");
+
+    /// <summary>Texte ecrit au milieu d'un tour, juste avant un appel d'outil.</summary>
+    private static string AssistantInterimText() => Assistant("text", "tool_use");
+
+    private static string AssistantToolUse() => Assistant("tool_use", "tool_use");
+
+    private static string AssistantThinking() => Assistant("thinking", "tool_use");
+
+    private static string AssistantStreaming() =>
+        "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"stop_reason\":null," +
+        "\"content\":[{\"type\":\"text\"}]}}";
+
+    private static string UserToolResult() =>
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":" +
+        "[{\"type\":\"tool_result\"}]}}";
 
     // ---------------- Utilitaires ----------------
 

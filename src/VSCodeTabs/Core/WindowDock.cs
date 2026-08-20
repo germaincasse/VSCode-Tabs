@@ -28,6 +28,17 @@ public enum DockMode
 /// </summary>
 public static class WindowDock
 {
+    // Styles de cadre retires en mode Child. WS_MINIMIZEBOX, WS_MAXIMIZEBOX et WS_SYSMENU
+    // sont conserves: sans WS_CAPTION ils ne dessinent rien, et moins on touche au style
+    // d'origine mieux Chromium se porte.
+    private const long ChildFrameStyles =
+        Win32.WS_POPUP | Win32.WS_CAPTION | Win32.WS_THICKFRAME |
+        Win32.WS_BORDER | Win32.WS_DLGFRAME;
+
+    private const long ChildFrameExStyles =
+        Win32.WS_EX_WINDOWEDGE | Win32.WS_EX_CLIENTEDGE |
+        Win32.WS_EX_DLGMODALFRAME | Win32.WS_EX_STATICEDGE;
+
     /// <summary>
     /// Amarre la fenetre a l'hote. Sauvegarde tout ce qu'il faut pour la rendre intacte.
     /// </summary>
@@ -87,21 +98,21 @@ public static class WindowDock
 
     private static bool AttachAsChild(TrackedWindow window, IntPtr host)
     {
-        // WS_POPUP est le seul style qu'on est OBLIGE de retirer: il est mutuellement
-        // exclusif avec WS_CHILD.
+        // WS_POPUP est incompatible avec WS_CHILD, il doit sauter.
         //
-        // On garde volontairement WS_CAPTION, WS_THICKFRAME et WS_SYSMENU. Chromium
-        // construit ses fenetres sans cadre en conservant ces styles puis en annulant le
-        // cadre dans WM_NCCALCSIZE. Les lui retirer casse son calcul de zone cliente et
-        // sa composition: les menus File/Edit finissent rendus derriere le contenu.
-        // Rien n'est dessine pour autant, Chromium neutralise deja la zone non cliente.
+        // Le cadre saute aussi: contrairement a une fenetre top-level, ou Chromium annule
+        // sa zone non cliente dans WM_NCCALCSIZE, une fenetre enfant qui garde WS_CAPTION
+        // et WS_THICKFRAME se retrouve avec une vraie barre de titre et des poignees de
+        // redimensionnement dessinees par Windows a l'interieur du conteneur.
         long style = window.OriginalStyle;
-        style &= ~Win32.WS_POPUP;
+        style &= ~ChildFrameStyles;
         style |= Win32.WS_CHILD | Win32.WS_CLIPSIBLINGS | Win32.WS_CLIPCHILDREN;
         Win32.SetStyle(window.Handle, Win32.GWL_STYLE, style);
 
-        // Les styles etendus sont laisses intacts: une fenetre enfant n'a de toute facon
-        // ni bouton dans la barre des taches ni entree Alt+Tab.
+        // Les bordures decoratives des styles etendus disparaissent pour la meme raison.
+        long exStyle = window.OriginalExStyle & ~ChildFrameExStyles;
+        Win32.SetStyle(window.Handle, Win32.GWL_EXSTYLE, exStyle);
+
         Win32.SetParent(window.Handle, host);
 
         if (Win32.GetParent(window.Handle) != host) return false;
@@ -132,10 +143,11 @@ public static class WindowDock
             if (placement.showCmd == 2 /* SW_SHOWMINIMIZED */) placement.showCmd = Win32.SW_SHOWNORMAL;
             Win32.SetWindowPlacement(window.Handle, ref placement);
         }
-        else
-        {
+
+        // Garantie de derniere ligne: on ne rend jamais une fenetre invisible au bureau,
+        // quoi qu'il arrive au placement enregistre.
+        if (!Win32.IsWindowVisible(window.Handle))
             Win32.ShowWindow(window.Handle, Win32.SW_SHOWNORMAL);
-        }
     }
 
     private static void Restore(TrackedWindow window)

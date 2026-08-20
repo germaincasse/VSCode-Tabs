@@ -56,11 +56,24 @@ public sealed class AppSettings
     /// <summary>Pastilles d'activite Claude Code sur les onglets.</summary>
     public bool ClaudeIndicators { get; set; } = true;
 
-    /// <summary>Delai sans ecriture au-dela duquel Claude est considere comme inactif.</summary>
-    public int ClaudeBusyWindowMs { get; set; } = 5000;
+    /// <summary>
+    /// Silence au-dela duquel un tour reste bloque "en cours" est considere comme abandonne.
+    /// L'etat normal est deduit du contenu du transcript, pas d'un delai.
+    /// </summary>
+    public int ClaudeStaleAfterMs { get; set; } = 600_000;
 
     /// <summary>Couleur choisie par projet, en hexadecimal. Cle = nom affiche de l'onglet.</summary>
     public Dictionary<string, string> TabColors { get; set; } = new();
+
+    /// <summary>
+    /// Ordre des onglets, par nom de projet, memorise d'une session a l'autre.
+    /// Les projets fermes gardent une place en fin de liste pour retrouver un rang
+    /// s'ils sont rouverts plus tard.
+    /// </summary>
+    public List<string> TabOrder { get; set; } = new();
+
+    /// <summary>Nombre maximum de noms de projet retenus dans TabOrder.</summary>
+    public int TabOrderMemory { get; set; } = 40;
 
     /// <summary>Hauteur de la barre d'onglets en pixels logiques.</summary>
     public int TabStripHeight { get; set; } = 36;

@@ -208,7 +208,7 @@ public sealed class MainForm : Form
         {
             _claude = new ClaudeActivityMonitor
             {
-                BusyWindow = TimeSpan.FromMilliseconds(Math.Max(1000, _settings.ClaudeBusyWindowMs)),
+                StaleWindow = TimeSpan.FromMilliseconds(Math.Max(30_000, _settings.ClaudeStaleAfterMs)),
             };
 
             if (_claude.Available) _claudeTimer.Start();
@@ -253,6 +253,8 @@ public sealed class MainForm : Form
         _settings.WindowY = bounds.Y;
         _settings.WindowWidth = bounds.Width;
         _settings.WindowHeight = bounds.Height;
+
+        CaptureTabOrder();
         _settings.Save();
     }
 
@@ -300,7 +302,7 @@ public sealed class MainForm : Form
         }
 
         WindowDock.Hide(window);
-        _windows.Add(window);
+        _windows.Insert(OrderedInsertIndex(window), window);
         RefreshTabs();
 
         if (activate || _active is null) SetActive(window);
@@ -574,6 +576,61 @@ public sealed class MainForm : Form
         _windows.RemoveAt(from);
         _windows.Insert(to, window);
         RefreshTabs();
+        SaveTabOrder();
+    }
+
+    // ---------------- Ordre des onglets ----------------
+
+    private int RankOf(string label) =>
+        _settings.TabOrder.FindIndex(l => string.Equals(l, label, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Place une fenetre nouvellement capturee a son rang memorise. Les fenetres sont
+    /// decouvertes dans un ordre arbitraire, il faut donc inserer et pas ajouter.
+    /// </summary>
+    private int OrderedInsertIndex(TrackedWindow window)
+    {
+        int rank = RankOf(window.Label);
+        if (rank < 0) return _windows.Count; // projet inconnu: a la fin
+
+        for (int i = 0; i < _windows.Count; i++)
+        {
+            int other = RankOf(_windows[i].Label);
+            if (other < 0 || other > rank) return i;
+        }
+
+        return _windows.Count;
+    }
+
+    /// <summary>
+    /// Met a jour l'ordre memorise sans l'ecraser quand rien n'est capture.
+    /// Retourne vrai si quelque chose a change.
+    /// </summary>
+    private bool CaptureTabOrder()
+    {
+        var order = _windows
+            .Select(w => w.Label)
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .ToList();
+
+        if (order.Count == 0) return false; // rien de capture: on ne veut pas effacer la memoire
+
+        // Les projets connus mais actuellement fermes restent en reserve derriere,
+        // pour qu'une reouverture retrouve un rang plutot que de tomber au hasard.
+        foreach (string known in _settings.TabOrder)
+        {
+            if (!order.Any(l => string.Equals(l, known, StringComparison.OrdinalIgnoreCase)))
+                order.Add(known);
+        }
+
+        int limit = Math.Max(_windows.Count, Math.Max(1, _settings.TabOrderMemory));
+        _settings.TabOrder = order.Take(limit).ToList();
+        return true;
+    }
+
+    private void SaveTabOrder()
+    {
+        if (CaptureTabOrder()) _settings.Save();
     }
 
     // ---------------- Menu contextuel ----------------

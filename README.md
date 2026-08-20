@@ -1,159 +1,100 @@
 # VSCode Tabs
 
-Regroupe toutes les fenêtres VSCode ouvertes dans une seule fenêtre à onglets, façon Chrome.
-Windows uniquement.
+Chrome-style tabs for VS Code windows, on Windows.
 
-Ce n'est pas une extension VSCode. C'est une application hôte qui amarre les vraies fenêtres
-VSCode dans sa propre fenêtre. Chaque projet garde donc son extension host, ses terminaux, son
-debugger et ses settings: isolation totale, changement d'onglet instantané, aucun rechargement.
+Not an extension. A host application that docks your real VS Code windows into a single
+tabbed window. Every project keeps its own extension host, terminals, debugger and settings:
+full isolation, instant tab switching, no window reload.
 
-## Ce que ça fait
+## Features
 
-- Capture automatique de toutes les fenêtres VSCode au démarrage, et de chaque nouvelle fenêtre ouverte ensuite.
-- Une seule entrée dans la barre des tâches au lieu d'une par projet.
-- Barre d'onglets en haut, qui sert aussi de barre de titre (glisser pour déplacer, double clic pour agrandir, Aero Snap fonctionnel).
-- Nom du projet extrait du titre VSCode (`index.ts - mon-projet - Visual Studio Code` donne `mon-projet`).
-- **Pastilles d'activité Claude Code** sur les onglets, voir plus bas.
-- **Couleur par onglet** au clic droit, mémorisée par projet.
-- Réordonner les onglets par glisser-déposer.
-- `+` lance directement une nouvelle instance VSCode, capturée dans la foulée.
-- Clic milieu ou croix pour fermer, clic droit pour détacher un projet en fenêtre indépendante.
-- Raccourcis globaux `Ctrl+Alt+PagePrec` et `Ctrl+Alt+PageSuiv` pour changer d'onglet.
-- À la fermeture, toutes les fenêtres sont rendues au bureau avec leurs styles et leur position d'origine.
+- Captures every open VS Code window on launch, and any new one after that.
+- One taskbar entry instead of one per project.
+- Tab bar doubles as the title bar: drag to move, double click to maximize, Aero Snap works.
+- Tab name taken from the window title (`index.ts - my-project - Visual Studio Code` gives `my-project`).
+- **Claude Code activity dots**: spinning blue while Claude works, orange when it finishes.
+  The orange dot only shows on inactive tabs and clears when you click the tab.
+- **Per-tab color** from the right-click menu, remembered per project.
+- Drag to reorder tabs, order is restored on next launch.
+- `+` launches a new VS Code instance, captured automatically.
+- Middle click or the cross closes a tab, right click detaches a project to its own window.
+- Global shortcuts `Ctrl+Alt+PageUp` / `Ctrl+Alt+PageDown` to cycle tabs.
+- On exit, every window goes back to the desktop with its original styles and position.
 
-## Pastilles Claude Code
+## Build and run
 
-Si tu utilises l'extension Claude Code dans VSCode, chaque onglet affiche l'état de Claude
-pour ce projet:
-
-- **Cercle bleu qui tourne**: Claude réfléchit ou exécute un outil dans cet onglet.
-- **Pastille orange**: Claude a fini son tour et tu n'as pas encore regardé. Elle n'apparaît
-  que sur les onglets inactifs, et disparaît dès que tu cliques sur l'onglet.
-
-Aucune configuration n'est nécessaire. Claude Code écrit une ligne JSON dans
-`~/.claude/projects/<slug>/<session>.jsonl` à chaque étape (réflexion, appel d'outil, résultat,
-réponse). L'application surveille ce dossier et croise deux signaux:
-
-- la fraîcheur des écritures, qui dit si quelque chose tourne en ce moment,
-- la fin du transcript, qui dit si le tour est terminé (dernier message assistant purement
-  textuel) ou en cours (bloc `thinking`, `tool_use` ou `tool_result`).
-
-La correspondance entre un onglet et un dossier de session se fait sur le nom du projet, encodé
-comme Claude Code encode ses chemins. Voir [ProjectSlug.cs](src/VSCodeTabs/Core/ProjectSlug.cs).
-
-## Compiler et lancer
-
-Prérequis: SDK .NET 9 ou plus.
+Requires the .NET 9 SDK or newer.
 
 ```powershell
-.\run.ps1
+.\run.ps1              # build and launch
+.\run.ps1 -Publish     # standalone executable in dist\
 ```
 
-Ou à la main:
-
-```powershell
-dotnet run --project src\VSCodeTabs\VSCodeTabs.csproj -c Release
-```
-
-Pour un exécutable autonome à poser où tu veux:
-
-```powershell
-.\run.ps1 -Publish
-```
-
-Le test d'intégration vérifie l'amarrage sur des fenêtres qu'il crée lui-même, sans toucher
-aux tiennes:
+Integration tests run against windows they create themselves, yours are never touched:
 
 ```powershell
 dotnet run --project tests\DockSmokeTest\DockSmokeTest.csproj -c Release
 ```
 
-## Modes d'amarrage
+## How it works
 
-| Mode | Ce qu'il fait | Compromis |
+Docking uses `SetParent` to reparent the VS Code window into the host container, after
+stripping `WS_POPUP` (incompatible with `WS_CHILD`) and the frame styles that Windows would
+otherwise draw inside the container. Original styles, owner, parent and `WINDOWPLACEMENT`
+are saved so every window can be handed back exactly as it was taken.
+
+An alternative `owned` mode leaves the window top-level and only makes the host its owner.
+It touches no styles at all, but keeps rounded corners, a drop shadow, and lags behind when
+the host moves. Set `"DockMode": "owned"` in `settings.json` to try it.
+
+Claude Code activity comes from the session transcripts in `~/.claude/projects`. End of turn
+is detected through `stop_reason` on the last `assistant` entry (`end_turn`, `stop_sequence`,
+`max_tokens`, `refusal`). Content blocks are not a reliable signal: Claude writes text before
+calling a tool, and such entries carry `stop_reason: tool_use`. Elapsed time is not reliable
+either: a long tool call writes nothing for a while. A project only shows the orange dot once
+it has actually been seen working, so freshly opened projects stay quiet.
+
+## Settings
+
+Optional `settings.json` next to the executable. Also written automatically to remember window
+geometry, tab colors and tab order.
+
+| Key | Default | Purpose |
 | --- | --- | --- |
-| `child` (défaut) | La fenêtre devient un vrai enfant du conteneur (`SetParent`). | Suivi au pixel, clipping automatique, aucun coin arrondi ni ombre parasite. |
-| `owned` | La fenêtre reste top-level, l'hôte en devient le propriétaire. | Aucun style modifié, mais elle garde ses coins arrondis et son ombre de fenêtre indépendante, et elle est repositionnée après coup à chaque déplacement de l'hôte. |
+| `DockMode` | `child` | `child` or `owned` |
+| `ProcessNames` | `Code`, `Cursor`, `VSCodium`, ... | Processes to capture |
+| `WindowClassPrefixes` | `Chrome_WidgetWin` | Accepted window classes |
+| `TitleSuffixes` | `Visual Studio Code`, ... | Stripped from titles to name tabs |
+| `AutoCapture` | `true` | Capture new windows on the fly |
+| `ClaudeIndicators` | `true` | Claude Code activity dots |
+| `ClaudeStaleAfterMs` | `600000` | Silence after which a stuck turn is treated as abandoned |
+| `TabStripHeight` | `36` | Tab bar height |
+| `MaxTabWidth` | `240` | Maximum tab width |
+| `ContentPadding` | `0` | Padding around the docked window |
+| `PollIntervalMs` | `1500` | Safety net that resyncs state |
+| `NewWindowCommand` | `code` | Command behind the `+` button |
+| `GlobalHotkeys` | `true` | Tab cycling shortcuts |
 
-Un détail compte énormément en mode `child`. Chromium construit ses fenêtres sans cadre en
-**gardant** `WS_CAPTION` et `WS_THICKFRAME`, puis en annulant le cadre dans `WM_NCCALCSIZE`.
-Lui retirer ces styles casse son calcul de zone cliente et sa composition: les menus File/Edit
-et les overlays se retrouvent rendus derrière le contenu de l'éditeur.
-
-L'application ne retire donc que `WS_POPUP`, seul style réellement incompatible avec
-`WS_CHILD`, et laisse tout le reste intact. Rien n'est dessiné pour autant, Chromium neutralise
-déjà sa zone non cliente.
-
-## Configuration
-
-Optionnelle, dans un `settings.json` posé à côté de l'exécutable. Le fichier est aussi écrit
-automatiquement pour mémoriser la géométrie de la fenêtre et les couleurs d'onglets.
-
-| Clé | Défaut | Rôle |
-| --- | --- | --- |
-| `DockMode` | `child` | Mode d'amarrage, voir ci-dessus |
-| `ProcessNames` | `Code`, `Code - Insiders`, `VSCodium`, `Cursor`, `Windsurf`, `Trae` | Processus capturés |
-| `WindowClassPrefixes` | `Chrome_WidgetWin` | Classes de fenêtre acceptées |
-| `TitleSuffixes` | `Visual Studio Code`, ... | Suffixes retirés du titre pour nommer l'onglet |
-| `AutoCapture` | `true` | Capture les nouvelles fenêtres à la volée |
-| `ClaudeIndicators` | `true` | Pastilles d'activité Claude Code |
-| `ClaudeBusyWindowMs` | `5000` | Délai sans écriture au-delà duquel Claude est considéré inactif |
-| `TabColors` | `{}` | Couleur par projet, en hexadécimal |
-| `TabStripHeight` | `36` | Hauteur de la barre d'onglets |
-| `MaxTabWidth` | `240` | Largeur max d'un onglet |
-| `ContentPadding` | `0` | Marge autour de la fenêtre amarrée |
-| `PollIntervalMs` | `1500` | Filet de sécurité qui resynchronise l'état |
-| `NewWindowCommand` | `code` | Commande du bouton `+` |
-| `GlobalHotkeys` | `true` | Raccourcis globaux de changement d'onglet |
-
-Exemple pour n'attraper que Cursor:
+To target Cursor only:
 
 ```json
-{
-  "ProcessNames": ["Cursor"],
-  "TitleSuffixes": ["Cursor"],
-  "TabStripHeight": 34
-}
+{ "ProcessNames": ["Cursor"], "TitleSuffixes": ["Cursor"] }
 ```
 
-## Limites connues
+## Limitations
 
-- **Windows uniquement.** Sur macOS, `"window.nativeTabs": true` dans VSCode fait déjà le travail nativement.
-- **Niveau de privilèges.** Si VSCode tourne en administrateur et pas VSCode Tabs, la capture échoue (l'application le signale). Lance les deux au même niveau.
-- **Ne jamais tuer le processus de force.** La fermeture normale détache tout, et des garde-fous rattrapent les crashs et les exceptions non gérées. Un `Stop-Process -Force` en mode `child` fermerait les VSCode capturées. Pour arrêter l'application depuis un script, envoie-lui `WM_CLOSE`.
-- **Déplacement de la fenêtre hôte.** En mode `owned` uniquement, la fenêtre amarrée est repositionnée après coup. Le suivi est bon mais pas au pixel près pendant un glissement rapide.
-- **Ambiguïté des noms de projet.** Claude Code remplace espaces et séparateurs de chemin par le même tiret. Un projet nommé `poker` peut donc correspondre au slug de `runout poker`. En cas de conflit, l'onglet au nom le plus long gagne.
-- **Multi-écran.** Une fenêtre amarrée suit l'hôte. Pour poser un projet sur un autre écran, détache-le en fenêtre séparée par clic droit.
+- **Windows only.** On macOS, `"window.nativeTabs": true` in VS Code already does this natively.
+- **Matching privilege levels.** If VS Code runs elevated and VSCode Tabs does not, capture
+  fails and the app says so.
+- **Never force kill the process.** Normal exit detaches everything, and crash handlers cover
+  unhandled exceptions, but `Stop-Process -Force` would close the captured VS Code windows.
+  Send `WM_CLOSE` to shut it down from a script.
+- **Project name ambiguity.** Claude Code replaces spaces and path separators with the same
+  dash, so a project named `poker` can match the slug of `runout poker`. The longest tab name
+  wins.
+- **Multi-monitor.** A docked window follows the host. Right click and detach to move a project
+  to another screen.
 
-## Architecture
+## License
 
-```
-src/VSCodeTabs/
-  Program.cs                  Point d'entrée, instance unique, filets de sécurité
-  Native/
-    Win32.cs                  Interop: styles, propriétaire, SetWindowPos, hooks, hotkeys
-    WinEventHook.cs           Écoute création / destruction / renommage de fenêtres
-  Core/
-    AppSettings.cs            Configuration + persistance
-    TrackedWindow.cs          État d'origine d'une fenêtre capturée, parsing du titre
-    WindowScanner.cs          Détection des fenêtres d'éditeur
-    WindowDock.cs             Amarrage, restitution, géométrie, focus cross-process
-    ProjectSlug.cs            Encodage des chemins à la manière de Claude Code
-    ClaudeActivityMonitor.cs  Lecture des transcripts de session
-  UI/
-    Theme.cs                  Palette Dark Modern de VSCode
-    TabStrip.cs               Barre d'onglets dessinée à la main, fait office de barre de titre
-    HostPanel.cs              Conteneur des fenêtres amarrées
-    DarkMenu.cs               Rendu sombre du menu contextuel
-    MainForm.cs               Orchestration, fenêtre sans bordure, hit-testing, hotkeys
-tests/DockSmokeTest/
-  Program.cs                  Test d'intégration des deux modes d'amarrage
-```
-
-Le point critique est [WindowDock.cs](src/VSCodeTabs/Core/WindowDock.cs): il sauvegarde styles,
-propriétaire, parent et `WINDOWPLACEMENT` avant toute modification, pour pouvoir rendre chaque
-fenêtre exactement dans l'état où elle a été prise.
-
-## Licence
-
-MIT, voir [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
