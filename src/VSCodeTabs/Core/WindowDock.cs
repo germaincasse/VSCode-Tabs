@@ -104,9 +104,12 @@ public static class WindowDock
         // sa zone non cliente dans WM_NCCALCSIZE, une fenetre enfant qui garde WS_CAPTION
         // et WS_THICKFRAME se retrouve avec une vraie barre de titre et des poignees de
         // redimensionnement dessinees par Windows a l'interieur du conteneur.
+        // On n'ajoute rien d'autre que WS_CHILD. En particulier pas WS_CLIPCHILDREN:
+        // Chromium ne le pose pas sur ses fenetres, et il change la facon dont le contenu
+        // DirectComposition cohabite avec la fenetre enfant Chrome_RenderWidgetHostHWND.
         long style = window.OriginalStyle;
         style &= ~ChildFrameStyles;
-        style |= Win32.WS_CHILD | Win32.WS_CLIPSIBLINGS | Win32.WS_CLIPCHILDREN;
+        style |= Win32.WS_CHILD;
         Win32.SetStyle(window.Handle, Win32.GWL_STYLE, style);
 
         // Les bordures decoratives des styles etendus disparaissent pour la meme raison.

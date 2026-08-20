@@ -10,10 +10,22 @@ public sealed class HostPanel : Control
 
     public HostPanel()
     {
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                 ControlStyles.OptimizedDoubleBuffer, true);
+        // Pas de double buffering: ce conteneur accueille des fenetres appartenant a
+        // d'autres processus, et un bascullement de buffer repeindrait par-dessus.
         SetStyle(ControlStyles.Selectable, false);
         BackColor = Theme.Content;
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            // WS_CLIPCHILDREN: le conteneur ne peint jamais la zone occupee par la
+            // fenetre amarree. Sans ca son fond passe par-dessus a chaque redessin.
+            parameters.Style |= unchecked((int)0x02000000);
+            return parameters;
+        }
     }
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]

@@ -47,7 +47,10 @@ public sealed class MainForm : Form
         BackColor = Theme.Content;
         MinimumSize = new Size(520, 360);
         ShowInTaskbar = true;
-        DoubleBuffered = true;
+
+        // Surtout pas de double buffering ici: la fenetre contient des fenetres enfants
+        // appartenant a d'autres processus, et le bascullement de buffer repeint par-dessus.
+        DoubleBuffered = false;
 
         _host = new HostPanel();
         _strip = new TabStrip
@@ -758,15 +761,7 @@ public sealed class MainForm : Form
     {
         try
         {
-            // "code" est un script .cmd sur Windows, il faut passer par le shell.
-            var psi = new ProcessStartInfo("cmd.exe")
-            {
-                Arguments = $"/c \"\"{_settings.NewWindowCommand}\" -n\"",
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                WindowStyle = ProcessWindowStyle.Hidden,
-            };
-            Process.Start(psi);
+            Process.Start(BuildLaunchInfo(_settings.NewWindowCommand));
         }
         catch (Exception ex)
         {
@@ -775,6 +770,93 @@ public sealed class MainForm : Form
                 "Verifiez que la commande est dans le PATH, ou changez NewWindowCommand dans settings.json.",
                 "VSCode Tabs", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
+    }
+
+    /// <summary>
+    /// Resout la commande dans le PATH et construit le lancement.
+    /// Les arguments passent par ArgumentList: assembler une ligne de commande a la main
+    /// pour cmd.exe demande un niveau d'echappement que le shell remange silencieusement.
+    /// </summary>
+    private static ProcessStartInfo BuildLaunchInfo(string command)
+    {
+        string? executable = ResolveExecutable(command);
+
+        ProcessStartInfo psi;
+
+        if (executable is null)
+        {
+            // Introuvable dans le PATH: on laisse le shell tenter sa chance.
+            psi = new ProcessStartInfo("cmd.exe");
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add(command);
+        }
+        else if (executable.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+                 executable.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
+        {
+            // Un script de commandes ne se lance qu'a travers cmd.exe.
+            psi = new ProcessStartInfo("cmd.exe");
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add(executable);
+        }
+        else
+        {
+            psi = new ProcessStartInfo(executable);
+        }
+
+        psi.ArgumentList.Add("-n"); // nouvelle fenetre vide
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        psi.WindowStyle = ProcessWindowStyle.Hidden;
+        return psi;
+    }
+
+    private static string? ResolveExecutable(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return null;
+
+        if (Path.IsPathRooted(command)) return File.Exists(command) ? command : null;
+
+        var directories = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Select(d => d.Trim().Trim('"'))
+            .Where(d => d.Length > 0);
+
+        var extensions = (Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT")
+            .Split(';', StringSplitOptions.RemoveEmptyEntries);
+
+        foreach (string directory in directories)
+        {
+            foreach (string candidate in Candidates(directory, command, extensions))
+            {
+                try
+                {
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch
+                {
+                    // Entree de PATH invalide, on passe a la suivante.
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static IEnumerable<string> Candidates(string directory, string command, string[] extensions)
+    {
+        string? direct = null;
+        try { direct = Path.Combine(directory, command); } catch { }
+
+        if (direct is not null && Path.HasExtension(command)) yield return direct;
+
+        foreach (string extension in extensions)
+        {
+            string? path = null;
+            try { path = Path.Combine(directory, command + extension); } catch { }
+            if (path is not null) yield return path;
+        }
+
+        if (direct is not null && !Path.HasExtension(command)) yield return direct;
     }
 
     private void ToggleMaximize()
