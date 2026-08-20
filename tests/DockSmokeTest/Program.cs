@@ -294,13 +294,16 @@ internal static class Program
         const string slug = "c--faux-projets-mon-projet";
         string root = Path.Combine(Path.GetTempPath(), "VSCodeTabsTest-" + Guid.NewGuid().ToString("N"));
         string file = Path.Combine(root, slug, "session.jsonl");
+        string waitingRoot = Path.Combine(root, "waiting-flags");
 
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
 
         // Session precedente, terminee normalement.
         File.WriteAllText(file, AssistantFinalAnswer() + "\n");
 
-        using var monitor = new ClaudeActivityMonitor(root);
+        using var monitor = new ClaudeActivityMonitor(
+            rootOverride: root, waitingRootOverride: waitingRoot);
+
         Assert(monitor.Available, "[claude] le moniteur demarre sur la racine de test");
 
         // Ouverture du projet: VSCode et l'extension touchent le transcript sans que
@@ -358,7 +361,57 @@ internal static class Program
         Assert(StateOf(monitor, slug) == ClaudeState.None,
             "[claude] une ecriture technique ne fait pas revenir la notification");
 
+        // ---- Action attendue ----
+
+        // Claude pose une question via un outil interactif: la main revient a l'utilisateur.
+        Append(monitor, file, AssistantToolCall("AskUserQuestion"));
+        Assert(StateOf(monitor, slug) == ClaudeState.Waiting,
+            "[claude] une question posee via AskUserQuestion demande une action");
+
+        // La reponse arrive: le tour reprend.
+        Append(monitor, file, UserToolResult());
+        Assert(StateOf(monitor, slug) == ClaudeState.Busy,
+            "[claude] repondre a la question relance le tour");
+
+        // Un outil ordinaire ne demande evidemment aucune action.
+        Append(monitor, file, AssistantToolCall("Bash"));
+        Assert(StateOf(monitor, slug) == ClaudeState.Busy,
+            "[claude] un outil ordinaire ne demande pas d'action");
+
+        Append(monitor, file, AssistantFinalAnswer());
+
+        // Demande de permission: rien n'est ecrit dans le transcript tant qu'elle n'est
+        // pas tranchee. C'est le hook Notification qui depose un fichier temoin.
+        string flag = Path.Combine(waitingRoot, slug + ".waiting");
+        File.WriteAllText(flag, string.Empty);
+        Assert(SettleState(monitor, slug, ClaudeState.Waiting) == ClaudeState.Waiting,
+            "[claude] un temoin du hook Notification declenche la pastille rouge");
+
+        // L'utilisateur tranche, le transcript avance, le temoin est consomme.
+        Append(monitor, file, UserToolResult());
+        Assert(StateOf(monitor, slug) != ClaudeState.Waiting,
+            "[claude] le temoin est consomme des que le transcript avance");
+        Assert(!File.Exists(flag), "[claude] le fichier temoin est supprime du disque");
+
         try { Directory.Delete(root, true); } catch { }
+    }
+
+    /// <summary>Attend qu'un etat attendu apparaisse, pour les signaux venus du disque.</summary>
+    private static ClaudeState SettleState(ClaudeActivityMonitor monitor, string slug,
+        ClaudeState expected, int milliseconds = 3000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(milliseconds);
+        ClaudeState state;
+
+        do
+        {
+            state = StateOf(monitor, slug);
+            if (state == expected) return state;
+            Pump(100);
+        }
+        while (DateTime.UtcNow < deadline);
+
+        return state;
     }
 
     private static ClaudeState StateOf(ClaudeActivityMonitor monitor, string slug) =>
@@ -395,6 +448,11 @@ internal static class Program
     private static string AssistantInterimText() => Assistant("text", "tool_use");
 
     private static string AssistantToolUse() => Assistant("tool_use", "tool_use");
+
+    /// <summary>Appel d'outil nomme: c'est le nom qui dit si Claude rend la main.</summary>
+    private static string AssistantToolCall(string name) =>
+        "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"stop_reason\":\"tool_use\"," +
+        $"\"content\":[{{\"type\":\"tool_use\",\"name\":\"{name}\"}}]}}}}";
 
     private static string AssistantThinking() => Assistant("thinking", "tool_use");
 

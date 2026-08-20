@@ -209,7 +209,7 @@ public sealed class MainForm : Form
 
         if (_settings.ClaudeIndicators)
         {
-            _claude = new ClaudeActivityMonitor
+            _claude = new ClaudeActivityMonitor(_settings.ClaudeWaitingTools)
             {
                 StaleWindow = TimeSpan.FromMilliseconds(Math.Max(30_000, _settings.ClaudeStaleAfterMs)),
             };
@@ -474,10 +474,17 @@ public sealed class MainForm : Form
             match.ClaudeSlug = slug;
 
             // On ne notifie jamais l'onglet qu'on est en train de regarder.
-            if (state == ClaudeState.Done && ReferenceEquals(match, _active))
+            if (ReferenceEquals(match, _active))
             {
-                _claude.Acknowledge(slug);
-                continue;
+                // Une question posee dans l'onglet actif est deja sous les yeux: on
+                // n'acquitte rien, l'etat reapparaitra si on part voir ailleurs.
+                if (state == ClaudeState.Waiting) continue;
+
+                if (state == ClaudeState.Done)
+                {
+                    _claude.Acknowledge(slug);
+                    continue;
+                }
             }
 
             next[match] = state;

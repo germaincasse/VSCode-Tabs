@@ -12,8 +12,9 @@ full isolation, instant tab switching, no window reload.
 - One taskbar entry instead of one per project.
 - Tab bar doubles as the title bar: drag to move, double click to maximize, Aero Snap works.
 - Tab name taken from the window title (`index.ts - my-project - Visual Studio Code` gives `my-project`).
-- **Claude Code activity dots**: spinning blue while Claude works, orange when it finishes.
-  The orange dot only shows on inactive tabs and clears when you click the tab.
+- **Claude Code activity dots**: spinning blue while Claude works, orange when it finishes,
+  red with an exclamation mark when it is waiting on you. Orange and red only show on inactive
+  tabs.
 - **Per-tab color** from the right-click menu, remembered per project.
 - Drag to reorder tabs, order is restored on next launch.
 - `+` launches a new VS Code instance, captured automatically.
@@ -54,6 +55,40 @@ calling a tool, and such entries carry `stop_reason: tool_use`. Elapsed time is 
 either: a long tool call writes nothing for a while. A project only shows the orange dot once
 it has actually been seen working, so freshly opened projects stay quiet.
 
+## Waiting for you
+
+The red dot means Claude cannot continue without an answer. It has two sources.
+
+**Questions asked through a tool** work out of the box. When the last transcript entry calls
+`AskUserQuestion` or `ExitPlanMode`, the turn is parked on you. Configurable through
+`ClaudeWaitingTools`.
+
+**Permission prompts** need one hook. Nothing is written to the transcript while a permission
+dialog is up, so the app cannot see it on its own. Add this to `~/.claude/settings.json`,
+pointing at the script shipped in this repo:
+
+```json
+{
+  "hooks": {
+    "Notification": [
+      {
+        "matcher": "permission_prompt|agent_needs_input|elicitation_dialog",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell -NoProfile -ExecutionPolicy Bypass -File \"C:\\path\\to\\VSCode-Tabs\\tools\\claude-waiting-hook.ps1\""
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The script drops a marker file in `%LOCALAPPDATA%\VSCodeTabs\waiting`. The app deletes it as
+soon as that project's transcript moves again, which is exactly when the prompt gets answered.
+Nothing to clean up.
+
 ## Settings
 
 Optional `settings.json` next to the executable. Also written automatically to remember window
@@ -67,6 +102,7 @@ geometry, tab colors and tab order.
 | `TitleSuffixes` | `Visual Studio Code`, ... | Stripped from titles to name tabs |
 | `AutoCapture` | `true` | Capture new windows on the fly |
 | `ClaudeIndicators` | `true` | Claude Code activity dots |
+| `ClaudeWaitingTools` | `AskUserQuestion`, `ExitPlanMode` | Tools whose call means Claude is waiting on you |
 | `ClaudeStaleAfterMs` | `600000` | Silence after which a stuck turn is treated as abandoned |
 | `TabStripHeight` | `36` | Tab bar height |
 | `MaxTabWidth` | `240` | Maximum tab width |

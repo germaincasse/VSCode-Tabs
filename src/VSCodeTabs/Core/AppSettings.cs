@@ -57,6 +57,16 @@ public sealed class AppSettings
     public bool ClaudeIndicators { get; set; } = true;
 
     /// <summary>
+    /// Outils dont l'appel signifie que Claude rend la main et attend une reponse.
+    /// Leur presence en fin de transcript declenche la pastille rouge.
+    /// </summary>
+    public List<string> ClaudeWaitingTools { get; set; } = new()
+    {
+        "AskUserQuestion",
+        "ExitPlanMode",
+    };
+
+    /// <summary>
     /// Silence au-dela duquel un tour reste bloque "en cours" est considere comme abandonne.
     /// L'etat normal est deduit du contenu du transcript, pas d'un delai.
     /// </summary>

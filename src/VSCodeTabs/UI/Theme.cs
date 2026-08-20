@@ -22,6 +22,9 @@ public static class Theme
     /// <summary>Pastille orange: Claude a fini et l'onglet n'a pas encore ete consulte.</summary>
     public static readonly Color ClaudeDone = ColorTranslator.FromHtml("#D97757");
 
+    /// <summary>Pastille rouge: Claude attend une reponse pour continuer.</summary>
+    public static readonly Color ClaudeWaiting = ColorTranslator.FromHtml("#E5484D");
+
     /// <summary>Palette proposee au clic droit pour colorer un onglet.</summary>
     public static readonly (string Name, Color Value)[] TabPalette =
     {

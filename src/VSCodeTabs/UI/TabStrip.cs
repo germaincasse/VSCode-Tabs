@@ -306,10 +306,31 @@ public sealed class TabStrip : Control
     }
 
     /// <summary>
-    /// Bleu qui tourne quand Claude travaille, pastille orange pleine quand il a fini.
+    /// Bleu qui tourne quand Claude travaille, orange plein quand il a fini,
+    /// rouge avec un point d'exclamation quand il attend une reponse.
     /// </summary>
     private void PaintClaudeIndicator(Graphics g, Rectangle bounds, ClaudeState state)
     {
+        if (state == ClaudeState.Waiting)
+        {
+            using var fill = new SolidBrush(Theme.ClaudeWaiting);
+            g.FillEllipse(fill, bounds);
+
+            // Point d'exclamation dessine a la main: a cette taille un glyphe de police
+            // rend une bouillie illisible.
+            float width = bounds.Width;
+            float height = bounds.Height;
+            float stroke = Math.Max(1.6f, width * 0.18f);
+            float centerX = bounds.X + width / 2f;
+
+            using var ink = new SolidBrush(Color.White);
+            g.FillRectangle(ink, centerX - stroke / 2f, bounds.Y + height * 0.22f,
+                stroke, height * 0.36f);
+            g.FillEllipse(ink, centerX - stroke / 2f, bounds.Y + height * 0.66f,
+                stroke, stroke);
+            return;
+        }
+
         if (state == ClaudeState.Done)
         {
             using var fill = new SolidBrush(Theme.ClaudeDone);
