@@ -1,5 +1,7 @@
 # VSCode Tabs
 
+![VSCode Tabs](docs/tabs.png)
+
 Chrome-style tabs for VS Code windows, on Windows.
 
 Not an extension. A host application that docks your real VS Code windows into a single
