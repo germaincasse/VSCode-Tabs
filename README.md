@@ -8,6 +8,15 @@ Not an extension. A host application that docks your real VS Code windows into a
 tabbed window. Every project keeps its own extension host, terminals, debugger and settings:
 full isolation, instant tab switching, no window reload.
 
+## Download
+
+**[Download VSCodeTabs.exe](https://github.com/germaincasse/VSCode-Tabs/releases/latest/download/VSCodeTabs.exe)**
+(Windows 10/11 x64, single file, no install and no .NET runtime needed). Older versions are
+on the [releases page](https://github.com/germaincasse/VSCode-Tabs/releases).
+
+The executable is not signed, so SmartScreen may warn on first launch: click **More info**,
+then **Run anyway**.
+
 ## Features
 
 - Captures every open VS Code window on launch, and any new one after that.
@@ -40,6 +49,14 @@ Integration tests run against windows they create themselves, yours are never to
 
 ```powershell
 dotnet run --project tests\DockSmokeTest\DockSmokeTest.csproj -c Release
+```
+
+To publish a release, push a version tag. GitHub Actions builds `VSCodeTabs.exe` and attaches
+it to a new release, which the download link above always points to.
+
+```powershell
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 ## How it works

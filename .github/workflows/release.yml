@@ -1,0 +1,36 @@
+name: Release
+
+# Pushing a tag such as v1.2.0 builds VSCodeTabs.exe and publishes it as a GitHub release.
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      # Self-contained single file: runs without installing the .NET runtime.
+      - name: Publish
+        run: >
+          dotnet publish src/VSCodeTabs/VSCodeTabs.csproj
+          -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none
+          -o dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/VSCodeTabs.exe
+          generate_release_notes: true
